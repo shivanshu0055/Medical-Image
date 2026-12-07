@@ -129,31 +129,48 @@ st.markdown(
         margin-top: 6px;
     }
 
-    /* Diagnostic Metric Cards */
-    .metric-grid {
+    /* Compact 4-Card KPI Strip (Theme-adaptive, zero truncation) */
+    .kpi-strip {
         display: grid;
-        grid-template-columns: repeat(3, 1fr);
-        gap: 12px;
-        margin-bottom: 1.2rem;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 10px;
+        margin-top: 8px;
+        margin-bottom: 6px;
     }
-    .metric-card {
-        background: #F8FAFC;
-        border: 1px solid #E2E8F0;
-        border-radius: 12px;
-        padding: 14px 16px;
-        text-align: left;
+    .kpi-card {
+        background: rgba(148, 163, 184, 0.08);
+        border: 1px solid rgba(148, 163, 184, 0.22);
+        border-radius: 10px;
+        padding: 12px 14px;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        min-height: 82px;
     }
-    .metric-label {
-        font-size: 0.75rem;
-        color: #64748B;
-        font-weight: 600;
+    .kpi-label {
+        font-size: 0.72rem;
+        font-weight: 700;
         text-transform: uppercase;
         letter-spacing: 0.5px;
+        color: #94A3B8;
+        margin-bottom: 4px;
     }
-    .metric-num {
-        font-size: 1.45rem;
+    .kpi-value {
+        font-size: 1.35rem;
         font-weight: 700;
-        color: #0F172A;
+        color: inherit;
+        line-height: 1.2;
+    }
+    .kpi-value-text {
+        font-size: 1.02rem;
+        font-weight: 700;
+        color: inherit;
+        line-height: 1.25;
+        word-break: break-word;
+    }
+    .kpi-sub {
+        font-size: 0.78rem;
+        color: #94A3B8;
         margin-top: 4px;
     }
 
@@ -482,15 +499,36 @@ with col_results:
                     st.info("No overlay available.")
 
             # ── 3. COMPACT 4-KPI STRIP ───────────────────────────────────────
-            k1, k2, k3, k4 = st.columns(4)
-            with k1:
-                st.metric("Lesion Area", f"{state.segmentation_confidence:.2f}%", f"{feats.get('area_px', 0):,} px", delta_color="off")
-            with k2:
-                st.metric("Span", f"{feats.get('major_axis_px', 0):.0f} × {feats.get('minor_axis_px', 0):.0f} px")
-            with k3:
-                st.metric("Circularity", f"{feats.get('circularity', 0):.2f}", f"Solidity {feats.get('solidity', 0):.2f}", delta_color="off")
-            with k4:
-                st.metric("Zone", feats.get("region_label", "N/A").replace(" (Image Frame)", ""))
+            zone_text = feats.get("region_label", "N/A").replace(" (Image Frame)", "")
+            n_foci = int(feats.get("num_components", 1))
+            foci_sub = "Multifocal" if feats.get("multifocal") else "Unifocal"
+            st.markdown(
+                f"""
+                <div class="kpi-strip">
+                    <div class="kpi-card">
+                        <div class="kpi-label">Lesion Area</div>
+                        <div class="kpi-value">{state.segmentation_confidence:.2f}%</div>
+                        <div class="kpi-sub">{feats.get('area_px', 0):,} px</div>
+                    </div>
+                    <div class="kpi-card">
+                        <div class="kpi-label">Span</div>
+                        <div class="kpi-value">{feats.get('major_axis_px', 0):.0f} × {feats.get('minor_axis_px', 0):.0f} px</div>
+                        <div class="kpi-sub">{foci_sub} ({n_foci} {'focus' if n_foci == 1 else 'foci'})</div>
+                    </div>
+                    <div class="kpi-card">
+                        <div class="kpi-label">Circularity</div>
+                        <div class="kpi-value">{feats.get('circularity', 0):.2f}</div>
+                        <div class="kpi-sub">Solidity {feats.get('solidity', 0):.2f}</div>
+                    </div>
+                    <div class="kpi-card">
+                        <div class="kpi-label">Zone</div>
+                        <div class="kpi-value-text">{zone_text}</div>
+                        <div class="kpi-sub">2D image frame</div>
+                    </div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
         else:
             st.success("Healthy brain morphology — no focal lesion mask detected across tissue boundaries.")
 
