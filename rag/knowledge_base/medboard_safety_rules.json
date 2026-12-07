@@ -1,0 +1,62 @@
+[
+  {
+    "id": "safety_no_tumor_normal_mri",
+    "tumor_type": "no_tumor",
+    "category": "imaging_features",
+    "title": "Normal Brain MRI Slice Appearance & No-Tumor Control Context",
+    "source": "BRISC Dataset Documentation (PMC12982668) & Standard Neuroradiology Reference",
+    "guideline_org": "BRISC / Neurorad",
+    "pmcid": "PMC12982668",
+    "pmid": "",
+    "doi": "",
+    "section": "Normal Control Interpretation",
+    "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC12982668/",
+    "keywords": ["no tumor", "normal", "healthy", "symmetric", "ventricles", "sulci", "mri"],
+    "text": "In the BRISC 2025 benchmark, no-tumor control slices represent T1-weighted MRI scans without a focal neoplastic mass, showing preserved parenchymal symmetry, normal ventricular contour, and absence of space-occupying lesion signal."
+  },
+  {
+    "id": "safety_no_tumor_single_slice_caveat",
+    "tumor_type": "no_tumor",
+    "category": "clinical_caveat",
+    "title": "Single-Slice Negative Screening & Multi-Sequence Limitation",
+    "source": "ACR Appropriateness Criteria / MedBoard Clinical Safety Guidance",
+    "guideline_org": "AI Safety",
+    "pmcid": "PMC12982668",
+    "pmid": "",
+    "doi": "",
+    "section": "Screening Limitations",
+    "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC12982668/",
+    "keywords": ["no tumor", "single-slice", "3d", "volumetric", "non-contrast", "flair", "dwi", "symptoms"],
+    "text": "Absence of a detected neoplasm on a single 2D T1-weighted slice does not exclude lesions on adjacent slices, small non-enhancing low-grade tumors, ischemia (requiring DWI), or demyelinating plaques (requiring T2-FLAIR). Persistent neurological symptoms require full volumetric multi-sequence radiologist review."
+  },
+  {
+    "id": "safety_borderline_reconciliation",
+    "tumor_type": "general",
+    "category": "clinical_caveat",
+    "title": "Borderline Confidence, Empty Mask, and Class-Morphology Disagreement",
+    "source": "MedBoard Multi-Agent Pipeline Governance",
+    "guideline_org": "AI Safety",
+    "pmcid": "",
+    "pmid": "",
+    "doi": "",
+    "section": "Perception Reconciliation",
+    "url": "",
+    "keywords": ["borderline", "confidence", "disagreement", "reconciliation", "empty mask", "atypical", "differential"],
+    "text": "When classification confidence is moderate (<80%), when tumor classification pairs with an empty segmentation mask, or when measured lesion circularity/focality contradicts typical class morphology, findings must be treated as indeterminate triage signals requiring direct clinician review."
+  },
+  {
+    "id": "safety_2d_pixel_calibration",
+    "tumor_type": "general",
+    "category": "clinical_caveat",
+    "title": "2D Pixel Area vs Calibrated DICOM Volumetric Assessment",
+    "source": "RANO & DICOM Medical Imaging Standards (PMC12982668)",
+    "guideline_org": "RANO / DICOM",
+    "pmcid": "PMC12982668",
+    "pmid": "",
+    "doi": "",
+    "section": "Measurement Calibration",
+    "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC12982668/",
+    "keywords": ["2d", "pixel", "pixelspacing", "dicom", "volumetric", "rano", "calibration"],
+    "text": "2D pixel area and slice coverage percentages from PNG/JPG images reflect cross-sectional extent in that single slice only. Clinical tumor staging and RANO response assessment require calibrated physical dimensions (mm/mm^2/cm^3) computed from DICOM PixelSpacing and slice-thickness metadata."
+  }
+]

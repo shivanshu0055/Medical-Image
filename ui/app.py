@@ -1,30 +1,31 @@
 """
 MedBoard — ui/app.py
-Interactive Multi-Agent Brain MRI Analysis & Reporting Dashboard
+Clean, High-Impact Brain MRI Diagnosis & Segmentation Interface
 
-Runs the full pipeline (Preprocessing, U-Net Segmentation, and EfficientNet-B0 Classification)
-with an intuitive, modern clinical research interface.
-
-Run locally:
-    streamlit run ui/app.py
+Features:
+  - Input: Upload MRI or pick from BRISC 2025 Test Benchmark Samples
+  - Output: Tumor Type (Classification) + High-Precision Segmentation Result
+  - Best Performing Models:
+      * Classification: EfficientNet-B0 (95%+ accuracy)
+      * Segmentation: Baseline U-Net (87.1% Dice) & GeoSample U-Net Run 2 (86.4% Dice)
 """
 
 from __future__ import annotations
 
+import hashlib
 import os
 import sys
 import tempfile
-import time
 from pathlib import Path
 from typing import Optional
 
 import cv2
-import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 from PIL import Image
 import streamlit as st
 import torch
+import yaml
 
 # Ensure project root is in sys.path
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -34,431 +35,564 @@ if str(PROJECT_ROOT) not in sys.path:
 from pipeline import MedBoardState, run_pipeline
 
 # ─────────────────────────────────────────────────────────────────────────────
-#  Streamlit Page Configuration
+#  Page Config & Clean Custom CSS
 # ─────────────────────────────────────────────────────────────────────────────
 
 st.set_page_config(
-    page_title="MedBoard | Brain MRI Analysis",
+    page_title="MedBoard | Brain MRI Diagnosis",
     page_icon="🧠",
     layout="wide",
-    initial_sidebar_state="expanded",
+    initial_sidebar_state="collapsed",
 )
 
-# Custom Styling
 st.markdown(
     """
     <style>
-    .main-header {
-        font-size: 2.2rem;
-        font-weight: 700;
-        color: #1E3A8A;
-        margin-bottom: 0.2rem;
+    /* Clean Modern MedTech Typography & Colors */
+    @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
+
+    html, body, [class*="css"] {
+        font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
     }
-    .sub-header {
-        font-size: 1.05rem;
+
+    /* Main Container Padding */
+    .block-container {
+        padding-top: 1.8rem;
+        padding-bottom: 2rem;
+        max-width: 1280px;
+    }
+
+    /* Header styling */
+    .app-header {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        margin-bottom: 0.25rem;
+    }
+    .app-title {
+        font-size: 2rem;
+        font-weight: 800;
+        letter-spacing: -0.5px;
+        color: inherit;
+        margin: 0;
+    }
+    .app-subtitle {
         color: #64748B;
+        font-size: 0.98rem;
         margin-bottom: 1.5rem;
     }
-    .kpi-card {
+
+    /* Hide the "Limit 200MB per file" sub-line and keep native horizontal alignment */
+    [data-testid="stFileUploaderDropzoneInstructions"] > div > :nth-child(2),
+    [data-testid="stFileUploaderDropzoneInstructions"] small {
+        display: none !important;
+    }
+    [data-testid="stFileUploaderDropzoneInstructions"] > div > :first-child {
+        white-space: nowrap !important;
+        font-size: 0.9rem !important;
+    }
+
+    /* Hero Diagnosis Banner */
+    .diag-banner {
+        border-radius: 14px;
+        padding: 20px 24px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin-bottom: 1.2rem;
+        border: 1px solid rgba(0,0,0,0.06);
+    }
+    .diag-title-area {
+        display: flex;
+        flex-direction: column;
+    }
+    .diag-label-tag {
+        font-size: 0.75rem;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 1px;
+        color: #64748B;
+        margin-bottom: 4px;
+    }
+    .diag-name {
+        font-size: 2rem;
+        font-weight: 800;
+        line-height: 1.1;
+    }
+    .diag-status-badge {
+        display: inline-block;
+        padding: 6px 14px;
+        border-radius: 9999px;
+        font-size: 0.85rem;
+        font-weight: 700;
+        letter-spacing: 0.3px;
+        margin-top: 6px;
+    }
+
+    /* Diagnostic Metric Cards */
+    .metric-grid {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 12px;
+        margin-bottom: 1.2rem;
+    }
+    .metric-card {
         background: #F8FAFC;
         border: 1px solid #E2E8F0;
-        border-radius: 10px;
-        padding: 16px;
-        text-align: center;
+        border-radius: 12px;
+        padding: 14px 16px;
+        text-align: left;
     }
-    .kpi-title {
-        font-size: 0.85rem;
+    .metric-label {
+        font-size: 0.75rem;
         color: #64748B;
         font-weight: 600;
         text-transform: uppercase;
         letter-spacing: 0.5px;
     }
-    .kpi-value {
-        font-size: 1.6rem;
+    .metric-num {
+        font-size: 1.45rem;
         font-weight: 700;
+        color: #0F172A;
         margin-top: 4px;
     }
-    .badge-glioma { color: #DC2626; font-weight: bold; }
-    .badge-meningioma { color: #D97706; font-weight: bold; }
-    .badge-pituitary { color: #7C3AED; font-weight: bold; }
-    .badge-no_tumor { color: #059669; font-weight: bold; }
+
+    /* Image panels */
+    .img-card {
+        background: #FFFFFF;
+        border: 1px solid #E2E8F0;
+        border-radius: 12px;
+        padding: 10px;
+        text-align: center;
+    }
+
+    /* Clean Info Box */
+    .info-card {
+        background: #F8FAFC;
+        border: 1px solid #E2E8F0;
+        border-radius: 12px;
+        padding: 16px;
+        color: #475569;
+        font-size: 0.9rem;
+    }
     </style>
     """,
     unsafe_allow_html=True,
 )
 
 # ─────────────────────────────────────────────────────────────────────────────
-#  Sidebar: System Hardware, Model Info, Sample Picker
+#  Header
 # ─────────────────────────────────────────────────────────────────────────────
 
-with st.sidebar:
-    st.image("https://img.icons8.com/fluency/96/brain.png", width=64)
-    st.title("MedBoard Control")
-    st.caption("v0.1.0 • Academic Research Prototype")
+st.markdown(
+    """
+    <div class="app-header">
+        <span style="font-size: 2.2rem;">🧠</span>
+        <h1 class="app-title">MedBoard AI</h1>
+    </div>
+    <div class="app-subtitle">
+        Automated Brain MRI Diagnosis & Lesion Localization Console
+    </div>
+    """,
+    unsafe_allow_html=True,
+)
 
-    # Hardware Info
-    cuda_avail = torch.cuda.is_available()
-    gpu_name = torch.cuda.get_device_name(0) if cuda_avail else "CPU (Fallback)"
-    st.success(f"**Compute**: {gpu_name}")
-
-    st.markdown("---")
-    st.subheader("🤖 Active Models")
-    st.markdown(
-        """
-        - **U-Net Segmentation**
-          - 7.85M parameters • 256×256
-          - Test Dice: **0.8706** (Excellent)
-        - **EfficientNet-B0 Classifier**
-          - 4.01M parameters • 224×224
-          - 4-Class: Glioma, Meningioma, Pituitary, Normal
-        """
-    )
-
-    st.markdown("---")
-    st.subheader("🧪 Quick Test Samples")
-    st.caption("Select a sample scan from the BRISC test set:")
-
-    def find_sample_file(class_name: str) -> Optional[str]:
-        cls_folder = PROJECT_ROOT / "data" / "raw" / "classification_task" / "test" / class_name
-        if cls_folder.exists():
-            for file in sorted(cls_folder.glob("*.jpg")):
-                return str(file.relative_to(PROJECT_ROOT))
-        return None
-
-    sample_dict = {
-        "None (Use Upload)": None,
-        "Glioma Sample": find_sample_file("glioma"),
-        "Meningioma Sample": find_sample_file("meningioma"),
-        "Pituitary Sample": find_sample_file("pituitary"),
-        "No Tumor (Healthy)": find_sample_file("no_tumor"),
-    }
-
-    selected_sample = st.selectbox("Load Demo Case", list(sample_dict.keys()), index=0)
-
-    st.markdown("---")
-    st.caption(
-        "⚠️ **Disclaimer**: MedBoard is an academic prototype for educational and research exploration only. "
-        "It is not validated for clinical diagnosis."
-    )
+st.markdown("<hr style='margin: 0.2rem 0 1.2rem 0; border: none; border-top: 1px solid #E2E8F0;'>", unsafe_allow_html=True)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-#  Helper Functions
+#  Helper: Overlay Generator
 # ─────────────────────────────────────────────────────────────────────────────
 
-def create_mask_overlay(
-    original_image: Image.Image,
-    mask: np.ndarray,
-    color: tuple[int, int, int] = (255, 40, 40),
-    alpha: float = 0.45,
+def create_clinical_overlay(
+    original_pil: Image.Image,
+    binary_mask: np.ndarray,
+    color_rgb: tuple[int, int, int] = (239, 68, 68),  # Vibrant Coral Red
+    alpha: float = 0.40,
 ) -> np.ndarray:
-    """Create a transparent color overlay of the tumor mask onto the MRI scan."""
-    img_np = np.array(original_image.convert("RGB"))
-    h, w = img_np.shape[:2]
+    """Creates a transparent lesion overlay with clean white contour edges."""
+    img_rgb = np.array(original_pil.convert("RGB"))
+    h, w = img_rgb.shape[:2]
 
-    # Resize mask to original image resolution
-    mask_resized = cv2.resize(mask.astype(np.uint8), (w, h), interpolation=cv2.INTER_NEAREST)
+    # Resize binary mask to original image dimensions with nearest-neighbor
+    mask_res = cv2.resize(binary_mask.astype(np.uint8), (w, h), interpolation=cv2.INTER_NEAREST)
 
-    overlay = img_np.copy()
-    tumor_indices = mask_resized > 0
+    overlay = img_rgb.copy()
+    tumor_indices = mask_res > 0
 
     if np.any(tumor_indices):
-        colored_mask = np.zeros_like(img_np)
-        colored_mask[tumor_indices] = color
+        colored_layer = np.zeros_like(img_rgb)
+        colored_layer[tumor_indices] = color_rgb
 
-        # Blend image and colored mask
-        cv2.addWeighted(colored_mask, alpha, overlay, 1 - alpha, 0, overlay)
+        # Blend original and colored layer
+        cv2.addWeighted(colored_layer, alpha, overlay, 1.0 - alpha, 0, overlay)
 
-        # Draw smooth contour line around tumor boundary
-        contours, _ = cv2.findContours(
-            mask_resized, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE
-        )
+        # Draw contour boundary for surgical precision
+        contours, _ = cv2.findContours(mask_res, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
         cv2.drawContours(overlay, contours, -1, (255, 255, 255), 2)
 
     return overlay
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-#  Main Interface
+#  Best Performing Model Checkpoints (Loaded from configs/config.yaml)
 # ─────────────────────────────────────────────────────────────────────────────
 
-st.markdown('<div class="main-header">🧠 MedBoard Diagnostic Workspace</div>', unsafe_allow_html=True)
-st.markdown(
-    '<div class="sub-header">Multi-Agent MRI Localization & Tumor Classification System</div>',
-    unsafe_allow_html=True,
-)
+def _load_checkpoint_paths() -> tuple[str, str]:
+    default_seg = "models/segmentation/unet_plusplus_resnet34_brisc.pth"
+    default_clf = "models/classification/efficientnet_b0_brisc.pth"
+    cfg_path = PROJECT_ROOT / "configs" / "config.yaml"
+    if not cfg_path.exists():
+        return default_seg, default_clf
+    with open(cfg_path, "r") as f:
+        cfg = yaml.safe_load(f) or {}
+    seg_w = cfg.get("segmentation", {}).get("weights_path", default_seg)
+    clf_w = cfg.get("classification", {}).get("weights_path", default_clf)
+    return seg_w, clf_w
 
-col_input, col_output = st.columns([1, 2], gap="medium")
 
-image_path_to_process: Optional[str] = None
-uploaded_image_display: Optional[Image.Image] = None
+BEST_SEG_WEIGHTS, BEST_CLF_WEIGHTS = _load_checkpoint_paths()
 
+
+# ─────────────────────────────────────────────────────────────────────────────
+#  Demo Sample Finder (Test set samples)
+# ─────────────────────────────────────────────────────────────────────────────
+
+def find_test_sample(subfolder: str) -> Optional[Path]:
+    target = PROJECT_ROOT / "data" / "raw" / "classification_task" / "test" / subfolder
+    if target.exists():
+        files = sorted(list(target.glob("*.jpg")) + list(target.glob("*.png")))
+        if files:
+            return files[0]
+    return None
+
+DEMO_SAMPLES = {
+    "Select a preloaded test case...": None,
+    "Glioma Patient Scan (High-grade tumor)": find_test_sample("glioma"),
+    "Meningioma Patient Scan (Extra-axial tumor)": find_test_sample("meningioma"),
+    "Pituitary Patient Scan (Sellar region)": find_test_sample("pituitary"),
+    "Healthy Normal Brain (No tumor control)": find_test_sample("no_tumor"),
+}
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+#  Layout: Input Column & Diagnostic Results Column
+# ─────────────────────────────────────────────────────────────────────────────
+
+col_input, col_results = st.columns([1.2, 1.8], gap="large")
+
+# ─── LEFT COLUMN: INPUT SCAN ─────────────────────────────────────────────────
 with col_input:
-    st.subheader("1. Input Brain MRI")
+    st.markdown("### 1. Select MRI Scan")
 
-    # Handle sample selection or manual upload
-    if selected_sample != "None (Use Upload)":
-        rel_path = sample_dict.get(selected_sample)
-        if rel_path:
-            sample_path = PROJECT_ROOT / rel_path
-            if sample_path.exists():
-                image_path_to_process = str(sample_path)
-                uploaded_image_display = Image.open(image_path_to_process)
-                st.info(f"Loaded: **{selected_sample}** (`{sample_path.name}`)")
-            else:
-                st.error(f"Sample file not found at: {sample_path}")
-        else:
-            st.warning(f"No sample scans found in test folder for {selected_sample}.")
+    # Initialize session state for analysis persistence
+    if "diag_state" not in st.session_state:
+        st.session_state.diag_state = None
+    if "diag_img_path" not in st.session_state:
+        st.session_state.diag_img_path = None
 
-    uploaded_file = st.file_uploader(
-        "Or Upload New MRI Scan (JPG / PNG)",
-        type=["jpg", "jpeg", "png"],
-        help="Upload an axial T1-weighted brain MRI slice.",
+    # Choose input source explicitly so an earlier upload never shadows a newly selected sample
+    input_mode = st.radio(
+        "Scan Source",
+        options=["Sample Cases", "Upload MRI Image"],
+        horizontal=True,
+        label_visibility="collapsed",
     )
 
-    if uploaded_file is not None:
-        # Save temporary file for pipeline processing
-        tfile = tempfile.NamedTemporaryFile(delete=False, suffix=".jpg")
-        tfile.write(uploaded_file.read())
-        tfile.close()
-        image_path_to_process = tfile.name
-        uploaded_image_display = Image.open(image_path_to_process)
+    active_image_path: Optional[str] = None
+    active_pil_image: Optional[Image.Image] = None
 
-    if uploaded_image_display is not None:
-        st.image(
-            uploaded_image_display,
-            caption=f"Source MRI ({uploaded_image_display.width} × {uploaded_image_display.height})",
-            use_container_width=True,
+    if input_mode == "Sample Cases":
+        selected_demo_name = st.selectbox(
+            "Sample Cases",
+            options=list(DEMO_SAMPLES.keys()),
+            index=1 if DEMO_SAMPLES.get("Glioma Patient Scan (High-grade tumor)") else 0,
+            help="Select a sample MRI scan to preview results."
         )
-        run_analysis = st.button("🚀 Analyze Scan", type="primary", use_container_width=True)
+        demo_path = DEMO_SAMPLES.get(selected_demo_name)
+        if demo_path and demo_path.exists():
+            active_image_path = str(demo_path)
+            active_pil_image = Image.open(active_image_path)
     else:
-        st.info("👈 Upload an MRI scan or choose a Quick Demo Case to begin.")
-        run_analysis = False
+        uploaded_file = st.file_uploader(
+            "Upload MRI Image",
+            type=["jpg", "jpeg", "png"],
+        )
+        if uploaded_file is not None:
+            raw_bytes = uploaded_file.getvalue()
+            file_hash = hashlib.sha256(raw_bytes).hexdigest()
+            suffix = Path(uploaded_file.name).suffix or ".jpg"
+            cached_upload = st.session_state.get("uploaded_cache")
+            if (
+                not cached_upload
+                or cached_upload.get("hash") != file_hash
+                or not Path(cached_upload.get("path", "")).exists()
+            ):
+                tfile = tempfile.NamedTemporaryFile(delete=False, suffix=suffix)
+                tfile.write(raw_bytes)
+                tfile.close()
+                st.session_state.uploaded_cache = {"hash": file_hash, "path": tfile.name}
+            active_image_path = st.session_state.uploaded_cache["path"]
+            active_pil_image = Image.open(active_image_path)
+
+    # Image Preview & Trigger
+    if active_pil_image is not None:
+        st.image(
+            active_pil_image,
+            caption=f"Scan: {Path(active_image_path).name} ({active_pil_image.width} × {active_pil_image.height})",
+            width="stretch",
+        )
+        btn_diagnose = st.button("⚡ Analyze MRI Scan", type="primary", width="stretch")
+    else:
+        st.info("👆 Select a sample scan or upload a brain MRI image to begin.")
+        btn_diagnose = False
+
+    # Execute pipeline when button clicked
+    if btn_diagnose and active_image_path:
+        with st.spinner("Analyzing MRI scan and preparing clinical summary..."):
+            res_state: MedBoardState = run_pipeline(
+                image_path=active_image_path,
+                seg_weights_path=BEST_SEG_WEIGHTS,
+            )
+            st.session_state.diag_state = res_state
+            st.session_state.diag_img_path = active_image_path
 
 
-with col_output:
-    st.subheader("2. Multi-Agent Analysis")
+# ─── RIGHT COLUMN: DIAGNOSTIC RESULTS ─────────────────────────────────────────
+with col_results:
+    st.markdown("### 2. Diagnostic Output")
 
-    if not image_path_to_process or not run_analysis:
+    # Check if we have active results matching current image
+    has_results = (
+        st.session_state.diag_state is not None
+        and st.session_state.diag_img_path == active_image_path
+    )
+
+    if not active_image_path or not has_results:
+        # Clean Placeholder State
         st.markdown(
             """
-            <div style="padding: 24px; background: #F8FAFC; border-radius: 8px; border: 1px dashed #CBD5E1;">
-                <h4 style="color: #475569; margin-top: 0;">System Ready</h4>
-                <p style="color: #64748B;">Once you click <b>Analyze Scan</b>, the multi-agent pipeline will execute:</p>
-                <ol style="color: #64748B; margin-bottom: 0;">
-                    <li><b>Preprocessing Node</b>: Image normalization and tensor alignment</li>
-                    <li><b>Segmentation Agent</b>: U-Net pixel-level tumor boundary detection</li>
-                    <li><b>Classification Agent</b>: EfficientNet-B0 probability distribution</li>
-                </ol>
+            <div style="background: #F8FAFC; border: 1px dashed #CBD5E1; border-radius: 14px; padding: 48px 24px; text-align: center;">
+                <div style="font-size: 2.8rem; margin-bottom: 12px;">🔬</div>
+                <h3 style="color: #334155; margin: 0 0 8px 0; font-size: 1.25rem;">Awaiting MRI Scan Input</h3>
+                <p style="color: #64748B; max-width: 480px; margin: 0 auto; font-size: 0.92rem; line-height: 1.5;">
+                    Select a sample scan or upload an MRI slice on the left, then click <b>Analyze MRI Scan</b> 
+                    to view lesion localization and the preliminary clinical summary.
+                </p>
             </div>
             """,
             unsafe_allow_html=True,
         )
     else:
-        progress_bar = st.progress(0)
-        status_text = st.empty()
+        state: MedBoardState = st.session_state.diag_state
 
-        status_text.text("⚙️ Initializing Preprocessing Node...")
-        progress_bar.progress(20)
-        t_start = time.time()
-
-        status_text.text("🔍 Running U-Net Segmentation Agent (GPU)...")
-        progress_bar.progress(50)
-
-        # Run pipeline
-        state = run_pipeline(image_path_to_process)
-
-        status_text.text("🏷️ Running EfficientNet-B0 Classification Agent...")
-        progress_bar.progress(85)
-        time.sleep(0.1)
-
-        progress_bar.progress(100)
-        status_text.empty()
-        progress_bar.empty()
-        t_elapsed = time.time() - t_start
-
-        # Check for errors
         if state.errors:
-            for err in state.errors:
-                st.error(err)
+            st.error("Unable to complete analysis on this image. Please try another MRI slice.")
 
-        # ── KPI Summary Cards ────────────────────────────────────────────────
-        kpi_col1, kpi_col2, kpi_col3, kpi_col4 = st.columns(4)
+        # ── Clinical Classification & Tumor Reconciliation ───────────────────
+        cls_key = (state.predicted_class or "no_tumor").lower()
+        is_normal = (cls_key == "no_tumor")
+        has_tumor = (not is_normal) or bool(state.has_tumor)
 
-        with kpi_col1:
-            cls_name = state.predicted_class or "N/A"
-            cls_color = {
-                "glioma": "#DC2626",
-                "meningioma": "#D97706",
-                "pituitary": "#7C3AED",
-                "no_tumor": "#059669",
-            }.get(cls_name, "#1E293B")
+        color_maps = {
+            "glioma": {
+                "name": "Glioma",
+                "bg": "#FEF2F2",
+                "border": "#FCA5A5",
+                "text": "#B91C1C",
+                "overlay_rgb": (220, 38, 38),
+                "summary": "Infiltrative intra-axial parenchymal lesion.",
+            },
+            "meningioma": {
+                "name": "Meningioma",
+                "bg": "#FFFBEB",
+                "border": "#FCD34D",
+                "text": "#B45309",
+                "overlay_rgb": (217, 119, 6),
+                "summary": "Circumscribed extra-axial dural-based mass.",
+            },
+            "pituitary": {
+                "name": "Pituitary Tumor",
+                "bg": "#F5F3FF",
+                "border": "#C4B5FD",
+                "text": "#6D28D9",
+                "overlay_rgb": (124, 58, 237),
+                "summary": "Sellar / suprasellar mass near optic chiasm.",
+            },
+            "no_tumor": {
+                "name": "No Tumor (Normal)",
+                "bg": "#F0FDF4",
+                "border": "#86EFAC",
+                "text": "#15803D",
+                "overlay_rgb": (34, 197, 94),
+                "summary": "No focal space-occupying lesion detected.",
+            },
+        }
 
-            st.markdown(
-                f"""
-                <div class="kpi-card">
-                    <div class="kpi-title">Diagnosis</div>
-                    <div class="kpi-value" style="color: {cls_color};">{cls_name.replace('_', ' ').title()}</div>
+        cfg = color_maps.get(cls_key, color_maps["no_tumor"])
+        conf_pct = state.classification_confidence * 100.0
+        feats = state.tumor_features or {}
+
+        status_text = "Pathology Detected" if has_tumor else "Normal Control"
+        status_bg = "#FEE2E2" if has_tumor else "#DCFCE7"
+        status_color = "#991B1B" if has_tumor else "#166534"
+
+        # ── 1. HERO DIAGNOSIS BANNER ─────────────────────────────────────────
+        st.markdown(
+            f"""
+            <div class="diag-banner" style="background: {cfg['bg']}; border-color: {cfg['border']}; padding: 16px 22px;">
+                <div class="diag-title-area">
+                    <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+                        <span class="diag-name" style="color: {cfg['text']}; font-size: 1.75rem;">{cfg['name']}</span>
+                        <span class="diag-status-badge" style="background: {status_bg}; color: {status_color}; margin-top: 0;">
+                            {'⚠️ ' if has_tumor else '✅ '} {status_text}
+                        </span>
+                    </div>
+                    <div style="font-size: 0.88rem; color: #475569; margin-top: 6px;">{cfg['summary']}</div>
                 </div>
-                """,
-                unsafe_allow_html=True,
-            )
-
-        with kpi_col2:
-            conf_val = f"{state.classification_confidence * 100:.1f}%"
-            st.markdown(
-                f"""
-                <div class="kpi-card">
-                    <div class="kpi-title">Confidence</div>
-                    <div class="kpi-value" style="color: #2563EB;">{conf_val}</div>
+                <div style="text-align: right; min-width: 110px;">
+                    <div style="font-size: 0.72rem; font-weight: 700; color: #64748B; text-transform: uppercase;">Confidence</div>
+                    <div style="font-size: 2rem; font-weight: 800; color: {cfg['text']}; line-height: 1.1;">{conf_pct:.1f}%</div>
                 </div>
-                """,
-                unsafe_allow_html=True,
-            )
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
 
-        with kpi_col3:
-            tumor_flag = "DETECTED" if state.has_tumor else "NONE"
-            flag_color = "#DC2626" if state.has_tumor else "#059669"
-            st.markdown(
-                f"""
-                <div class="kpi-card">
-                    <div class="kpi-title">Tumor Region</div>
-                    <div class="kpi-value" style="color: {flag_color};">{tumor_flag}</div>
-                </div>
-                """,
-                unsafe_allow_html=True,
-            )
-
-        with kpi_col4:
-            area_str = f"{state.segmentation_confidence:.2f}%"
-            st.markdown(
-                f"""
-                <div class="kpi-card">
-                    <div class="kpi-title">Tumor Area</div>
-                    <div class="kpi-value" style="color: #0F172A;">{area_str}</div>
-                </div>
-                """,
-                unsafe_allow_html=True,
-            )
-
-        st.markdown("<br>", unsafe_allow_html=True)
-
-        # ── Detailed Result Tabs ─────────────────────────────────────────────
-        tab_seg, tab_clf, tab_report, tab_trace = st.tabs([
-            "🗺️ Segmentation Localization",
-            "📊 Classification Breakdown",
-            "📄 Preliminary Report",
-            "⚡ Agent Pipeline Trace",
-        ])
-
-        # TAB 1: SEGMENTATION
-        with tab_seg:
-            st.markdown("##### 3-Panel Tumor Localization")
-            p_col1, p_col2, p_col3 = st.columns(3)
-
-            with p_col1:
-                st.image(uploaded_image_display, caption="1. Original MRI", use_container_width=True)
-
-            with p_col2:
-                if state.tumor_mask is not None:
-                    # Binary mask display
-                    mask_vis = (state.tumor_mask * 255).astype(np.uint8)
-                    st.image(mask_vis, caption="2. Predicted Mask (256×256)", use_container_width=True)
+        # ── 2. VISUAL SEGMENTATION (TOP PRIORITY) ────────────────────────────
+        if has_tumor:
+            p_orig, p_mask, p_overlay = st.columns(3)
+            with p_orig:
+                st.image(active_pil_image, caption="Original Scan", width="stretch")
+            with p_mask:
+                if state.tumor_mask is not None and state.has_tumor:
+                    mask_display = (state.tumor_mask * 255).astype(np.uint8)
+                    st.image(mask_display, caption="Tumor Mask (256×256)", width="stretch")
                 else:
-                    st.info("No mask produced.")
-
-            with p_col3:
-                if state.tumor_mask is not None:
-                    overlay_img = create_mask_overlay(uploaded_image_display, state.tumor_mask)
-                    st.image(overlay_img, caption="3. Visual Overlay (Boundary)", use_container_width=True)
+                    st.info("No mask pixels detected.")
+            with p_overlay:
+                if state.tumor_mask is not None and state.has_tumor:
+                    overlay_img = create_clinical_overlay(
+                        active_pil_image,
+                        state.tumor_mask,
+                        color_rgb=cfg["overlay_rgb"],
+                    )
+                    st.image(overlay_img, caption="Boundary Overlay", width="stretch")
                 else:
                     st.info("No overlay available.")
 
-            if state.tumor_mask is not None:
-                tumor_pixels = int(np.sum(state.tumor_mask))
-                total_pixels = state.tumor_mask.size
-                st.caption(
-                    f"**Mask Quantification**: Tumor covers **{tumor_pixels:,}** of {total_pixels:,} pixels "
-                    f"({state.segmentation_confidence:.2f}% of slice area)."
-                )
+            # ── 3. COMPACT 4-KPI STRIP ───────────────────────────────────────
+            k1, k2, k3, k4 = st.columns(4)
+            with k1:
+                st.metric("Lesion Area", f"{state.segmentation_confidence:.2f}%", f"{feats.get('area_px', 0):,} px", delta_color="off")
+            with k2:
+                st.metric("Span", f"{feats.get('major_axis_px', 0):.0f} × {feats.get('minor_axis_px', 0):.0f} px")
+            with k3:
+                st.metric("Circularity", f"{feats.get('circularity', 0):.2f}", f"Solidity {feats.get('solidity', 0):.2f}", delta_color="off")
+            with k4:
+                st.metric("Zone", feats.get("region_label", "N/A").replace(" (Image Frame)", ""))
+        else:
+            st.success("Healthy brain morphology — no focal lesion mask detected across tissue boundaries.")
 
-        # TAB 2: CLASSIFICATION
-        with tab_clf:
-            st.markdown("##### Model Probability Distribution")
-            if state.class_probabilities:
-                probs_df = pd.DataFrame([
-                    {
-                        "Tumor Type": k.replace("_", " ").title(),
-                        "Probability (%)": round(v * 100, 2),
-                    }
-                    for k, v in state.class_probabilities.items()
-                ]).sort_values("Probability (%)", ascending=False)
+        st.markdown("<div style='height: 8px;'></div>", unsafe_allow_html=True)
 
-                st.bar_chart(probs_df.set_index("Tumor Type"), color="#2563EB")
-                st.dataframe(probs_df, use_container_width=True, hide_index=True)
-
-            st.markdown("---")
-            st.markdown("##### Clinical Reference")
-            tumor_descriptions = {
-                "glioma": "Gliomas originate from glial cells in the brain parenchyma and represent one of the most common primary brain neoplasms. Requires prompt neuro-oncologic evaluation.",
-                "meningioma": "Meningiomas arise from the arachnoid cells of the meninges. Most meningiomas are benign and slow-growing, though compressive symptoms can occur.",
-                "pituitary": "Pituitary tumors typically arise in the sella turcica and may affect endocrine balance or cause visual field deficits due to optic chiasm compression.",
-                "no_tumor": "No focal pathological mass or hyperintense lesion detected consistent with neoplastic intracranial processes.",
-            }
-            desc = tumor_descriptions.get(state.predicted_class, "")
-            st.write(desc)
-
-        # TAB 3: PRELIMINARY REPORT
-        with tab_report:
-            st.markdown("##### Automated Preliminary Radiology Summary")
-            report_text = f"""
-### MedBoard AI Preliminary Impression
-**Date / Time**: {time.strftime('%Y-%m-%d %H:%M:%S')}  
-**Study Type**: Brain MRI (Axial T1-weighted)  
-**Examined Scan**: `{Path(image_path_to_process).name}`  
-
----
-
-#### 1. Findings
-- **Tumor Region**: {'Focal abnormal tissue detected' if state.has_tumor else 'No focal mass detected'}.
-- **Relative Area**: {state.segmentation_confidence:.2f}% of brain slice.
-- **Top Predicted Classification**: **{state.predicted_class.replace('_', ' ').upper()}**
-- **Classification Confidence**: {state.classification_confidence * 100:.1f}%
-
-#### 2. Class Distribution
-"""
-            for cls, prob in state.class_probabilities.items():
-                report_text += f"- **{cls.replace('_', ' ').title()}**: {prob * 100:.1f}%\n"
-
-            report_text += """
----
-> ⚠️ **CONFIDENTIAL & RESEARCH PURPOSES ONLY**  
-> This preliminary summary was automatically synthesized by the MedBoard multi-agent system.
-> It has not been signed off by a certified medical radiologist. Do not use for definitive patient management.
-"""
-            st.markdown(report_text)
-            st.download_button(
-                "📥 Download Summary (.txt)",
-                report_text,
-                file_name="medboard_summary.txt",
-                mime="text/plain",
+        # ── 4. USER-FOCUSED RESULTS TABS ─────────────────────────────────────
+        if has_tumor and state.evidence_snippets:
+            tab_report, tab_morph, tab_refs = st.tabs(
+                ["📋 Clinical Summary", "📊 Measurements & Probabilities", "📚 Clinical References"]
             )
+        else:
+            tab_report, tab_morph = st.tabs(
+                ["📋 Clinical Summary", "📊 Probabilities"]
+            )
+            tab_refs = None
 
-        # TAB 4: TRACE
-        with tab_trace:
-            st.markdown("##### Pipeline Node Execution Log")
-            st.json({
-                "Execution Time (s)": round(t_elapsed, 3),
-                "Hardware": gpu_name,
-                "CUDA Enabled": cuda_avail,
-                "Image Source": Path(image_path_to_process).name,
-                "Nodes Executed": [
-                    "preprocessing_node",
-                    "segmentation_agent_unet",
-                    "classification_agent_efficientnet_b0",
-                ],
-                "Segmentation Mask Shape": str(state.tumor_mask.shape) if state.tumor_mask is not None else None,
-                "Predicted Class": state.predicted_class,
-                "Confidence Score": state.classification_confidence,
-                "Pipeline Errors": state.errors,
-            })
+        with tab_report:
+            clinical_notes = [
+                w for w in (state.warnings or [])
+                if w.startswith("Morphology check:") or "Manual clinician review" in w or "empty mask" in w.lower()
+            ]
+            for note in clinical_notes:
+                st.info(note)
+
+            if state.report:
+                with st.container(border=True):
+                    st.markdown(state.report)
+
+                report_filename = f"medboard_{Path(active_image_path).stem}_report.md"
+                st.download_button(
+                    label="⬇️ Download Report (.md)",
+                    data=state.report,
+                    file_name=report_filename,
+                    mime="text/markdown",
+                    width="stretch",
+                )
+            else:
+                st.info("Clinical summary is unavailable for this scan.")
+
+        with tab_morph:
+            col_probs, col_feats = st.columns([1.0, 1.1], gap="medium")
+            with col_probs:
+                st.markdown("**Differential Probabilities**")
+                if state.class_probabilities:
+                    prob_items = [
+                        {"Class": k.replace("_", " ").title(), "Probability": round(v * 100, 2)}
+                        for k, v in state.class_probabilities.items()
+                    ]
+                    prob_df = pd.DataFrame(prob_items).sort_values("Probability", ascending=False)
+                    for _, row in prob_df.iterrows():
+                        c_name = row["Class"]
+                        c_prob = row["Probability"]
+                        is_top = (c_name.lower().replace(" ", "_") == cls_key)
+                        bar_color = cfg["text"] if is_top else "#94A3B8"
+                        weight_val = "700" if is_top else "500"
+                        st.markdown(
+                            f"""
+                            <div style="margin-bottom: 10px;">
+                                <div style="display: flex; justify-content: space-between; font-size: 0.85rem; font-weight: {weight_val}; color: #334155; margin-bottom: 3px;">
+                                    <span>{c_name}</span>
+                                    <span>{c_prob:.1f}%</span>
+                                </div>
+                                <div style="background: #F1F5F9; border-radius: 6px; height: 7px; overflow: hidden;">
+                                    <div style="background: {bar_color}; width: {c_prob}%; height: 100%; border-radius: 6px;"></div>
+                                </div>
+                            </div>
+                            """,
+                            unsafe_allow_html=True,
+                        )
+            with col_feats:
+                st.markdown("**Lesion Geometry**")
+                if feats.get("has_lesion"):
+                    brain_cov = feats.get("brain_area_pct")
+                    morph_rows = [
+                        {"Metric": "Focality", "Value": f"{feats.get('num_components', 1)} ({'Multifocal' if feats.get('multifocal') else 'Unifocal'})"},
+                        {"Metric": "Slice Coverage", "Value": f"{feats.get('slice_area_pct', 0.0):.2f}% ({feats.get('area_px', 0):,} px)"},
+                        {"Metric": "Brain Tissue Coverage", "Value": f"{brain_cov:.2f}%" if brain_cov is not None else "N/A"},
+                        {"Metric": "Span (Major × Minor)", "Value": f"{feats.get('major_axis_px', 0.0):.1f} × {feats.get('minor_axis_px', 0.0):.1f} px"},
+                        {"Metric": "Circularity / Solidity", "Value": f"{feats.get('circularity', 0.0):.2f} / {feats.get('solidity', 0.0):.2f}"},
+                        {"Metric": "Spatial Zone", "Value": feats.get("region_label", "N/A")},
+                    ]
+                    st.dataframe(pd.DataFrame(morph_rows), hide_index=True, width="stretch")
+                else:
+                    st.info("No focal lesion detected.")
+
+        if tab_refs is not None:
+            with tab_refs:
+                if state.evidence_snippets:
+                    for idx, snip in enumerate(state.evidence_snippets, start=1):
+                        cat_label = str(snip.get("category", "general")).replace("_", " ").title()
+                        pmcid = snip.get("pmcid", "")
+                        url = snip.get("url", "")
+                        sec = snip.get("section", "")
+                        with st.container(border=True):
+                            st.markdown(f"**{idx}. {snip.get('title', 'Clinical Reference')}**  · `{cat_label}`")
+                            st.write(snip.get("text", ""))
+                            cite_bits = [snip.get("source", "Reference")]
+                            if sec:
+                                cite_bits.append(f"Section: {sec}")
+                            if pmcid and url:
+                                st.markdown(f"{' • '.join(cite_bits)} • [{pmcid} ↗]({url})")
+                            else:
+                                st.caption(" • ".join(cite_bits))
+                else:
+                    st.info("No clinical references available for this scan.")

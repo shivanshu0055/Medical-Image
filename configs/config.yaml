@@ -73,11 +73,10 @@ classification:
 
 # ─── Segmentation Model ──────────────────────────────────────
 segmentation:
-  architecture: "geosample_unet"  # "geosample_unet", "attention_unet", or "unet"
+  architecture: "resnet34_unet_plusplus"  # Pretrained ResNet-34 U-Net++ (Rank 1: 87.78% Test Dice)
   in_channels: 3
   out_channels: 1            # Binary mask
-  base_features: 48          # GeoSample U-Net Run 2 feature map start size (48 → 96 → 192 → 384 → 768)
-  weights_path: "models/segmentation/geosample_unet_brisc_2.pth"
+  weights_path: "models/segmentation/unet_plusplus_resnet34_brisc.pth"
 
   # Training hyperparameters
   batch_size: 8
@@ -102,14 +101,16 @@ training:
 rag:
   knowledge_base_path: "rag/knowledge_base"
   vector_store_path: "rag/vector_store"
-  embedding_model: "sentence-transformers/all-MiniLM-L6-v2"
+  embedding_model: "sentence-transformers/all-mpnet-base-v2"
   top_k: 3                   # Number of evidence snippets to retrieve
   collection_name: "medboard_knowledge"
 
 # ─── LLM (Chief Synthesis Agent) ─────────────────────────────
 llm:
-  model: "gemini-2.0-flash"
+  model: "gemini-3.5-flash-lite"
+  fallback_model: "gemini-3.1-flash-lite"
   max_output_tokens: 2048
+  timeout_seconds: 15
   temperature: 0.3           # Low temp for factual medical report style
 
 # ─── Outputs ─────────────────────────────────────────────────

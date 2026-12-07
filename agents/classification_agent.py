@@ -42,7 +42,11 @@ class ClassificationAgent:
         print(state.predicted_class, state.classification_confidence)
     """
 
-    def __init__(self, config_path: str = "configs/config.yaml"):
+    def __init__(
+        self,
+        config_path: str = "configs/config.yaml",
+        weights_path: str | Path | None = None,
+    ):
         # Load config
         with open(config_path, "r") as f:
             cfg = yaml.safe_load(f)
@@ -51,8 +55,10 @@ class ClassificationAgent:
         self.train_cfg = cfg["training"]
         self.data_cfg  = cfg["data"]
 
-        self.weights_path = self.clf_cfg.get(
-            "weights_path", "models/classification/efficientnet_b0_brisc.pth"
+        self.weights_path = (
+            str(weights_path)
+            if weights_path
+            else self.clf_cfg.get("weights_path", "models/classification/efficientnet_b0_brisc.pth")
         )
         self.num_classes  = self.clf_cfg.get("num_classes", 4)
         self.class_names  = self.data_cfg.get(
@@ -62,6 +68,9 @@ class ClassificationAgent:
 
         self.preprocessor = MRIPreprocessor(config_path)
         self._model: Optional[torch.nn.Module] = None
+        self._device: torch.device = torch.device(
+            self.device_str if torch.cuda.is_available() and self.device_str == "cuda" else "cpu"
+        )
 
     def _load_model(self) -> None:
         """Load trained classifier weights from disk lazily on first use."""
@@ -86,6 +95,7 @@ class ClassificationAgent:
         model.eval()
 
         self._model = model
+        self._device = device
         print(f"[ClassificationAgent] Loaded model weights from {weights_path} onto {device}")
 
     def run(self, state: MedBoardState) -> MedBoardState:
@@ -100,7 +110,9 @@ class ClassificationAgent:
             and class_probabilities.
         """
         if not state.image_path:
-            state.errors.append("[ClassificationAgent] Missing image_path in MedBoardState.")
+            msg = "[ClassificationAgent] Missing image_path in MedBoardState."
+            state.clf_error = msg
+            state.errors.append(msg)
             return state
 
         try:
@@ -113,16 +125,19 @@ class ClassificationAgent:
             pred_class, confidence, probs = predict_class(
                 model=self._model,
                 input_tensor=preprocessed.tensor,
-                device=self.device_str,
+                device=str(self._device),
                 class_names=self.class_names,
             )
 
             state.predicted_class = pred_class
             state.classification_confidence = round(confidence, 4)
             state.class_probabilities = {k: round(v, 4) for k, v in probs.items()}
+            state.clf_error = None
 
         except Exception as e:
-            state.errors.append(f"[ClassificationAgent] Error during classification: {str(e)}")
+            msg = f"[ClassificationAgent] Error during classification: {str(e)}"
+            state.clf_error = msg
+            state.errors.append(msg)
 
         return state
 

@@ -42,7 +42,7 @@ class SegmentationAgent:
     call to run(), not when the object is created. This keeps startup fast.
     """
 
-    def __init__(self, config_path: str = "configs/config.yaml"):
+    def __init__(self, config_path: str = "configs/config.yaml", weights_path: str | Path | None = None):
         # Load config
         with open(config_path, "r") as f:
             cfg = yaml.safe_load(f)
@@ -50,7 +50,7 @@ class SegmentationAgent:
         self.seg_cfg  = cfg["segmentation"]
         self.train_cfg = cfg["training"]
 
-        self.weights_path = self.seg_cfg["weights_path"]
+        self.weights_path = str(weights_path) if weights_path else self.seg_cfg["weights_path"]
         self.threshold    = self.seg_cfg["mask_threshold"]   # 0.5
         self.device_str   = self.train_cfg["device"]          # "cuda" or "cpu"
 
@@ -69,7 +69,9 @@ class SegmentationAgent:
                 f"Please train the model first using notebooks/train_segmentation.ipynb."
             )
 
-        device = torch.device(self.device_str if torch.cuda.is_available() else "cpu")
+        device = torch.device(
+            self.device_str if torch.cuda.is_available() and self.device_str == "cuda" else "cpu"
+        )
 
         checkpoint = torch.load(weights_path, map_location=device)
         state_dict = (
@@ -79,11 +81,14 @@ class SegmentationAgent:
         )
 
         # Detect architecture and base_features from checkpoint
+        has_resnet_plusplus = any("resnet.layer" in k or "resnet.conv1" in k for k in state_dict.keys()) or "resnet34" in str(weights_path).lower()
         has_geo_keys = any("geo_conv" in k for k in state_dict.keys())
         has_attn_keys = any("attn.W_g" in k or "attn.psi" in k for k in state_dict.keys())
         has_unet_keys = any("conv.block" in k for k in state_dict.keys()) and not has_attn_keys
 
-        if has_geo_keys:
+        if has_resnet_plusplus:
+            arch_type = "resnet34_unet_plusplus"
+        elif has_geo_keys:
             arch_type = "geosample_unet"
         elif has_attn_keys:
             arch_type = "attention_unet"
@@ -91,7 +96,9 @@ class SegmentationAgent:
             arch_type = "unet"
         else:
             cfg_arch = self.seg_cfg.get("architecture", "").lower()
-            if "attention" in cfg_arch or "attention" in weights_path.name.lower():
+            if "resnet" in cfg_arch or "plusplus" in cfg_arch:
+                arch_type = "resnet34_unet_plusplus"
+            elif "attention" in cfg_arch or "attention" in weights_path.name.lower():
                 arch_type = "attention_unet"
             elif "geosample" in cfg_arch or "geosample" in weights_path.name.lower():
                 arch_type = "geosample_unet"
@@ -102,7 +109,12 @@ class SegmentationAgent:
         if "output_conv.weight" in state_dict:
             model_cfg["base_features"] = state_dict["output_conv.weight"].shape[1]
 
-        if arch_type == "geosample_unet":
+        if arch_type == "resnet34_unet_plusplus":
+            from modules.unet_plusplus_resnet import build_resnet34_unet_plusplus
+            model_cfg["pretrained"] = False
+            model = build_resnet34_unet_plusplus(model_cfg)
+            arch_name = "Pretrained ResNet-34 U-Net++ (Rank 1 • 87.78% Test Dice)"
+        elif arch_type == "geosample_unet":
             from modules.geosample_unet import build_geosample_unet
             model = build_geosample_unet(model_cfg)
             arch_name = f"GeoSampleUNet (base_features={model_cfg.get('base_features')})"
@@ -144,13 +156,19 @@ class SegmentationAgent:
             try:
                 self._load_model()
             except FileNotFoundError as e:
-                state["seg_error"] = str(e)
-                state["has_tumor"] = None
+                msg = str(e)
+                state["seg_error"] = msg
+                state["has_tumor"] = False
+                if hasattr(state, "errors"):
+                    state.errors.append(f"[SegmentationAgent] {msg}")
                 return state
 
         image_path = state.get("image_path")
         if not image_path:
-            state["seg_error"] = "No image_path provided in state."
+            msg = "No image_path provided in state."
+            state["seg_error"] = msg
+            if hasattr(state, "errors"):
+                state.errors.append(f"[SegmentationAgent] {msg}")
             return state
 
         try:
@@ -175,15 +193,18 @@ class SegmentationAgent:
 
             # Update state
             state["tumor_mask"]              = mask
-            state["has_tumor"]               = tumor_fraction > 0.001  # >0.1% of image
+            state["has_tumor"]               = tumor_pixels > 0
             state["segmentation_confidence"] = round(tumor_fraction * 100, 2)  # as percentage
             state["seg_error"]               = None
 
         except Exception as e:
-            state["seg_error"] = f"Segmentation failed: {str(e)}"
-            state["has_tumor"] = None
+            msg = f"Segmentation failed: {str(e)}"
+            state["seg_error"] = msg
+            state["has_tumor"] = False
             state["tumor_mask"] = None
             state["segmentation_confidence"] = 0.0
+            if hasattr(state, "errors"):
+                state.errors.append(f"[SegmentationAgent] {msg}")
 
         return state
 
